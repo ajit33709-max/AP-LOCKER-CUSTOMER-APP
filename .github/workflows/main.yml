@@ -19,43 +19,65 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract source ZIP
+      - name: Extract Android source ZIP
         shell: bash
         run: |
           set -e
           unzip -t AP_LOCKER_HQ_SOURCE.zip
           mkdir -p project
           unzip -q AP_LOCKER_HQ_SOURCE.zip -d project
+
           test -f project/settings.gradle.kts
+          test -f project/build.gradle.kts
           test -f project/app/build.gradle.kts
           test -f project/app/google-services.json
 
-      - name: Fix verified source issues
+      - name: Fix Dealer Management argument
         shell: bash
         run: |
           set -e
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
 
-          FILE="project/app/src/main/java/com/example/MainActivity.kt"
+          path = Path(
+              "project/app/src/main/java/com/example/MainActivity.kt"
+          )
 
-          COUNT=$(grep -Ec '^[[:space:]]*currentUser = currentUser,[[:space:]]*$' "$FILE" || true)
+          source = path.read_text()
 
-          if [ "$COUNT" -ne 1 ]; then
-            echo "Expected exactly one currentUser argument, found: $COUNT"
-            exit 1
-          fi
+          pattern = (
+              r"(DealerManagementScreen\(\s*"
+              r"dealers\s*=\s*dealers,\s*)"
+              r"currentUser\s*=\s*currentUser,\s*"
+              r"(language\s*=\s*currentLanguage,)"
+          )
 
-          sed -i '/^[[:space:]]*currentUser = currentUser,[[:space:]]*$/d' "$FILE"
+          updated, count = re.subn(
+              pattern,
+              r"\1\2",
+              source,
+              count=1
+          )
 
-          if grep -Eq '^[[:space:]]*currentUser = currentUser,[[:space:]]*$' "$FILE"; then
-            echo "Source correction failed"
-            exit 1
-          fi
+          if count != 1:
+              raise SystemExit(
+                  f"Expected one DealerManagementScreen correction, got {count}"
+              )
 
-          cat > project/.env.example <<'EOF'
+          path.write_text(updated)
+          print("DealerManagementScreen argument corrected")
+
+          PY
+
+      - name: Restore environment template
+        shell: bash
+        run: |
+          if [ ! -f project/.env.example ]; then
+            cat > project/.env.example <<'EOF'
           # Environment configuration placeholder
           EOF
-
-          echo "Source corrections completed"
+          fi
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
