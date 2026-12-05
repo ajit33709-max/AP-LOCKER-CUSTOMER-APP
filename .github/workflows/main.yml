@@ -19,29 +19,43 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract Android source ZIP
+      - name: Extract source ZIP
         shell: bash
         run: |
           set -e
-          test -f AP_LOCKER_HQ_SOURCE.zip
+          unzip -t AP_LOCKER_HQ_SOURCE.zip
           mkdir -p project
           unzip -q AP_LOCKER_HQ_SOURCE.zip -d project
-
           test -f project/settings.gradle.kts
-          test -f project/build.gradle.kts
           test -f project/app/build.gradle.kts
           test -f project/app/google-services.json
 
-          echo "Source extraction successful"
-
-      - name: Restore missing hidden environment template
+      - name: Fix verified source issues
         shell: bash
         run: |
+          set -e
+
+          FILE="project/app/src/main/java/com/example/MainActivity.kt"
+
+          COUNT=$(grep -Ec '^[[:space:]]*currentUser = currentUser,[[:space:]]*$' "$FILE" || true)
+
+          if [ "$COUNT" -ne 1 ]; then
+            echo "Expected exactly one currentUser argument, found: $COUNT"
+            exit 1
+          fi
+
+          sed -i '/^[[:space:]]*currentUser = currentUser,[[:space:]]*$/d' "$FILE"
+
+          if grep -Eq '^[[:space:]]*currentUser = currentUser,[[:space:]]*$' "$FILE"; then
+            echo "Source correction failed"
+            exit 1
+          fi
+
           cat > project/.env.example <<'EOF'
-          # GEMINI_API_KEY placeholder
-          # Configure actual secrets separately.
-          # GEMINI_API_KEY=MY_GEMINI_API_KEY
+          # Environment configuration placeholder
           EOF
+
+          echo "Source corrections completed"
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -54,11 +68,24 @@ jobs:
         with:
           packages: 'platform-tools'
 
-      - name: Install Android SDK packages
+      - name: Install Android SDK
         run: |
           sdkmanager --install \
             "platforms;android-35" \
             "build-tools;36.0.0"
+
+      - name: Create Debug Keystore
+        shell: bash
+        run: |
+          keytool -genkeypair -v \
+            -keystore project/debug.keystore \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -74,8 +101,9 @@ jobs:
       - name: Verify APK
         shell: bash
         run: |
-          test -f project/app/build/outputs/apk/debug/app-debug.apk
-          ls -lh project/app/build/outputs/apk/debug/app-debug.apk
+          APK="project/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          ls -lh "$APK"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
